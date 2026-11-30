@@ -76,14 +76,6 @@
   color: var(--muted);
   margin: 16px 6px 0;
 }
-.url-form select {
-  padding: 0 8px;
-  font-size: 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
-  color: inherit;
-}
 .status-text {
   flex: 1;
 }
@@ -270,22 +262,4 @@ button.link {
     min-width: 0;
     flex-basis: 100%;
   }
-  .url-form select {
-    flex: 1;
-    padding: 8px;
-  }
-  .url-form button {
-    width: 100%;
-  }
-  .doc-editor [role='toolbar'] {
-    overflow-x: auto;
-  }
-  .doc-content {
-    padding: 8px 12px 24px;
-    overflow-x: auto;
-  }
-  .doc-header {
-    flex-direction: column;
-    align-items: flex-start;
-  }
-}
+  

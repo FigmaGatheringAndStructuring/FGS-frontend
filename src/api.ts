@@ -1,6 +1,6 @@
 // FGS-backend(Axum)와 연동.
 //
-// 백엔드 API: GET /api/ai/generate?url=<피그마 URL>&scale=<렌더 배율>
+// 백엔드 API: GET /api/ai/generate?url=<피그마 URL>  (렌더 배율은 백엔드가 보드 크기에 맞춰 자동으로 정함)
 //   → 피그마 조회 + 렌더 + AI 생성을 한 번에 동기로 처리하고 결과를 돌려준다 (수십 초).
 //   응답: { markdown, filtered_elements, model, usage }
 //   오류: { error: "..." }
@@ -43,8 +43,8 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
 
 // ---------------- 생성 ----------------
 
-async function generateRemote(figmaUrl: string, scale: number, signal?: AbortSignal): Promise<GenerateResult> {
-  const params = new URLSearchParams({ url: figmaUrl, scale: String(scale) })
+async function generateRemote(figmaUrl: string, signal?: AbortSignal): Promise<GenerateResult> {
+  const params = new URLSearchParams({ url: figmaUrl })
   let res: Response
   try {
     res = await fetch(`${API_BASE}/api/ai/generate?${params}`, { signal })
@@ -94,7 +94,7 @@ const SAMPLE_MARKDOWN = `# 스터디 매칭 앱 기획
 - 유료 기능 도입 여부
 `
 
-async function generateMock(_figmaUrl: string, _scale: number, signal?: AbortSignal): Promise<GenerateResult> {
+async function generateMock(_figmaUrl: string, signal?: AbortSignal): Promise<GenerateResult> {
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(resolve, 3000)
     signal?.addEventListener('abort', () => {

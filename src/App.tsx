@@ -3,19 +3,8 @@ import { documents, generate, isFigmaUrl, type Document, type DocumentSummary } 
 import DocEditor from './DocEditor'
 import './App.css'
 
-// 렌더 배율: 높을수록 작은 글씨를 잘 읽지만 느리고 큰 보드는 실패할 수 있다.
-const SCALES = [
-  { value: 0.1, label: '매우 많이 작게 (0.1x)' },
-  { value: 0.3, label: '많이 작게 (0.3x)' },
-  { value: 0.5, label: '작게 (0.5x)' },
-  { value: 1, label: '보통 (1x)' },
-  { value: 1.5, label: '선명하게 (1.5x)' },
-  { value: 2, label: '아주 선명하게 (2x)' },
-]
-
 export default function App() {
   const [url, setUrl] = useState('')
-  const [scale, setScale] = useState(1)
   const [docs, setDocs] = useState<DocumentSummary[]>(() => documents.list())
   const [doc, setDoc] = useState<Document | null>(null)
   const [draft, setDraft] = useState('')
@@ -83,7 +72,7 @@ export default function App() {
     setElapsed(0)
     setStartedAt(Date.now())
     try {
-      const result = await generate(figmaUrl, scale, controller.signal)
+      const result = await generate(figmaUrl, controller.signal)
       const created = documents.create(figmaUrl, result)
       showDocument(created)
       refreshDocs()
@@ -185,18 +174,6 @@ export default function App() {
             onChange={(e) => setUrl(e.target.value)}
             disabled={generating}
           />
-          <select
-            value={scale}
-            onChange={(e) => setScale(Number(e.target.value))}
-            disabled={generating}
-            aria-label="렌더 배율"
-          >
-            {SCALES.map((s) => (
-              <option key={s.value} value={s.value}>
-                {s.label}
-              </option>
-            ))}
-          </select>
           <button type="submit" disabled={generating || url.trim() === ''}>
             {generating ? '생성 중…' : '문서 만들기'}
           </button>

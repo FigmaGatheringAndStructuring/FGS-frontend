@@ -17,7 +17,7 @@ npm run dev:mock   # 백엔드 없이 가짜 응답
 
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| GET | `/api/ai/generate?url=<피그마 URL>&scale=<1\|1.5\|2>` | 피그마 조회 + 렌더 + AI 생성 (동기, 수십 초) |
+| GET | `/api/ai/generate?url=<피그마 URL>` | 피그마 조회 + 렌더 + AI 생성 (동기, 수십 초). 렌더 배율은 백엔드가 자동으로 정함 |
 
 - 성공: `{ "markdown", "filtered_elements", "model", "usage": { "prompt_tokens", "output_tokens", "elapsed_ms" } }`
 - 실패: `{ "error": "..." }`
@@ -44,5 +44,5 @@ Vercel 프로젝트 Settings → Environment Variables:
 ## 파일
 
 - `src/api.ts` — 백엔드 호출, mock, 문서 저장(localStorage)
-- `src/App.tsx` — URL 입력·렌더 배율, 진행 시간·취소, 이전 문서 목록, 저장·삭제·다운로드
+- `src/App.tsx` — URL 입력, 진행 시간·취소, 이전 문서 목록, 저장·삭제·다운로드
 - `src/DocEditor.tsx` — WYSIWYG 에디터 (MDXEditor)
