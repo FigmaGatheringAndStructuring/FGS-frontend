@@ -5,6 +5,9 @@ import './App.css'
 
 // 렌더 배율: 높을수록 작은 글씨를 잘 읽지만 느리고 큰 보드는 실패할 수 있다.
 const SCALES = [
+  { value: 0.1, label: '매우 많이 작게 (0.1x)' },
+  { value: 0.3, label: '많이 작게 (0.3x)' },
+  { value: 0.5, label: '작게 (0.5x)' },
   { value: 1, label: '보통 (1x)' },
   { value: 1.5, label: '선명하게 (1.5x)' },
   { value: 2, label: '아주 선명하게 (2x)' },
