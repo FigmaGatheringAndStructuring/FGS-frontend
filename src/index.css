@@ -1,0 +1,20 @@
+:root {
+  --bg: #ffffff;
+  --surface: #f7f7f8;
+  --border: #e3e3e8;
+  --hover: #ececf0;
+  --muted: #6b6b76;
+  --text: #1d1d22;
+  --accent: #5b5bd6;
+  --accent-soft: #ececfb;
+  --error: #b42318;
+  --error-soft: #fdecea;
+
+  font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', system-ui, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+body {
+  margin: 0;
+}
