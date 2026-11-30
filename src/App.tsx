@@ -1,106 +1,112 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { api, isFigmaUrl, type Document, type DocumentSummary, type Job } from './api'
+import { documents, generate, isFigmaUrl, type Document, type DocumentSummary } from './api'
 import DocEditor from './DocEditor'
 import './App.css'
 
-const STATUS_TEXT: Record<Job['status'], string> = {
-  queued: '대기 중',
-  fetching: '피그마에서 보드를 가져오는 중',
-  generating: 'AI가 문서를 작성하는 중',
-  done: '완료',
-  failed: '실패',
-}
-
-const POLL_MS = 1500
+// 렌더 배율: 높을수록 작은 글씨를 잘 읽지만 느리고 큰 보드는 실패할 수 있다.
+const SCALES = [
+  { value: 1, label: '보통 (1x)' },
+  { value: 1.5, label: '선명하게 (1.5x)' },
+  { value: 2, label: '아주 선명하게 (2x)' },
+]
 
 export default function App() {
   const [url, setUrl] = useState('')
-  const [job, setJob] = useState<Job | null>(null)
-  const [docs, setDocs] = useState<DocumentSummary[]>([])
+  const [scale, setScale] = useState(1)
+  const [docs, setDocs] = useState<DocumentSummary[]>(() => documents.list())
   const [doc, setDoc] = useState<Document | null>(null)
   const [draft, setDraft] = useState('')
   // 마지막으로 저장된 내용 (에디터가 처음 정리한 형태 기준)
   const [baseline, setBaseline] = useState('')
-  const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const dirty = doc !== null && draft !== baseline
-  const running = job !== null && job.status !== 'done' && job.status !== 'failed'
+  // 생성 진행 상태
+  const [startedAt, setStartedAt] = useState<number | null>(null)
+  const [elapsed, setElapsed] = useState(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const generating = startedAt !== null
 
-  const refreshDocs = useCallback(() => {
-    api.listDocuments().then(setDocs).catch((e: Error) => setError(e.message))
+  const dirty = doc !== null && draft !== baseline
+
+  const refreshDocs = useCallback(() => setDocs(documents.list()), [])
+
+  const showDocument = useCallback((d: Document) => {
+    setDoc(d)
+    setDraft(d.markdown)
+    setBaseline(d.markdown)
   }, [])
 
-  useEffect(refreshDocs, [refreshDocs])
+  function openDocument(id: string) {
+    if (id === doc?.id) return
+    if (dirty && !confirm('저장하지 않은 수정 내용이 있습니다. 다른 문서를 열까요?')) return
+    const d = documents.get(id)
+    if (d) showDocument(d)
+    else {
+      setError('문서를 찾을 수 없습니다')
+      refreshDocs()
+    }
+  }
 
-  const openDocument = useCallback(
-    async (id: string) => {
-      if (dirty && !confirm('저장하지 않은 수정 내용이 있습니다. 다른 문서를 열까요?')) return
-      try {
-        const d = await api.getDocument(id)
-        setDoc(d)
-        setDraft(d.markdown)
-        setBaseline(d.markdown)
-      } catch (e) {
-        setError((e as Error).message)
-      }
-    },
-    [dirty],
-  )
+  function deleteDocument(id: string, title: string) {
+    if (!confirm(`'${title}' 문서를 삭제할까요?`)) return
+    documents.remove(id)
+    if (doc?.id === id) {
+      setDoc(null)
+      setDraft('')
+      setBaseline('')
+    }
+    refreshDocs()
+  }
 
-  // 작업 상태 polling
-  const jobId = job?.id
+  // 경과 시간 표시
   useEffect(() => {
-    if (!jobId || !running) return
-    const timer = setInterval(async () => {
-      try {
-        const j = await api.getJob(jobId)
-        setJob(j)
-        if (j.status === 'done' && j.document_id) {
-          refreshDocs()
-          const d = await api.getDocument(j.document_id)
-          setDoc(d)
-          setDraft(d.markdown)
-          setBaseline(d.markdown)
-        }
-        if (j.status === 'failed') setError(j.error ?? '문서 생성에 실패했습니다')
-      } catch (e) {
-        setError((e as Error).message)
-      }
-    }, POLL_MS)
+    if (startedAt === null) return
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000)
     return () => clearInterval(timer)
-  }, [jobId, running, refreshDocs])
+  }, [startedAt])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    if (!isFigmaUrl(url)) {
+    const figmaUrl = url.trim()
+    if (!isFigmaUrl(figmaUrl)) {
       setError('피그마 파일 URL을 입력해 주세요. (예: https://www.figma.com/board/...)')
       return
     }
     if (dirty && !confirm('저장하지 않은 수정 내용이 있습니다. 새 문서를 만들까요?')) return
+
+    const controller = new AbortController()
+    abortRef.current = controller
+    setElapsed(0)
+    setStartedAt(Date.now())
     try {
-      const { job_id } = await api.createJob(url.trim())
-      setJob({ id: job_id, status: 'queued' })
-    } catch (e) {
-      setError((e as Error).message)
+      const result = await generate(figmaUrl, scale, controller.signal)
+      const created = documents.create(figmaUrl, result)
+      showDocument(created)
+      refreshDocs()
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') setError((err as Error).message)
+    } finally {
+      abortRef.current = null
+      setStartedAt(null)
     }
   }
 
-  const save = useCallback(async () => {
-    if (!doc || !dirty || saving) return
-    setSaving(true)
+  function cancel() {
+    abortRef.current?.abort()
+  }
+
+  const save = useCallback(() => {
+    if (!doc || !dirty) return
     try {
-      const updated = await api.updateDocument(doc.id, draft)
+      const updated = documents.update(doc.id, draft)
       setDoc(updated)
       setBaseline(updated.markdown)
       refreshDocs()
     } catch (e) {
       setError((e as Error).message)
-    } finally {
-      setSaving(false)
     }
-  }, [doc, dirty, saving, draft, refreshDocs])
+  }, [doc, dirty, draft, refreshDocs])
 
   // Ctrl+S 저장, 저장 안 하고 나가면 경고
   const saveRef = useRef(save)
@@ -118,11 +124,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
   useEffect(() => {
-    if (!dirty) return
+    if (!dirty && !generating) return
     const onBeforeUnload = (e: BeforeUnloadEvent) => e.preventDefault()
     window.addEventListener('beforeunload', onBeforeUnload)
     return () => window.removeEventListener('beforeunload', onBeforeUnload)
-  }, [dirty])
+  }, [dirty, generating])
 
   function download() {
     if (!doc) return
@@ -144,20 +150,27 @@ export default function App() {
         ) : (
           <ul className="doc-list">
             {docs.map((d) => (
-              <li key={d.id}>
+              <li key={d.id} className="doc-row">
                 <button
                   className={d.id === doc?.id ? 'doc-item active' : 'doc-item'}
                   onClick={() => openDocument(d.id)}
                 >
                   <span className="doc-item-title">{d.title}</span>
-                  <span className="doc-item-date">
-                    {new Date(d.updated_at).toLocaleString('ko-KR')}
-                  </span>
+                  <span className="doc-item-date">{new Date(d.updated_at).toLocaleString('ko-KR')}</span>
+                </button>
+                <button
+                  className="doc-delete"
+                  aria-label={`${d.title} 삭제`}
+                  title="삭제"
+                  onClick={() => deleteDocument(d.id, d.title)}
+                >
+                  ×
                 </button>
               </li>
             ))}
           </ul>
         )}
+        <p className="storage-note">문서는 이 브라우저에만 저장됩니다.</p>
       </aside>
 
       <main className="main">
@@ -167,17 +180,35 @@ export default function App() {
             placeholder="피그마 파일 URL을 붙여 넣으세요"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
-            disabled={running}
+            disabled={generating}
           />
-          <button type="submit" disabled={running || url.trim() === ''}>
-            {running ? '생성 중…' : '문서 만들기'}
+          <select
+            value={scale}
+            onChange={(e) => setScale(Number(e.target.value))}
+            disabled={generating}
+            aria-label="렌더 배율"
+          >
+            {SCALES.map((s) => (
+              <option key={s.value} value={s.value}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <button type="submit" disabled={generating || url.trim() === ''}>
+            {generating ? '생성 중…' : '문서 만들기'}
           </button>
         </form>
 
-        {job && running && (
+        {generating && (
           <div className="status">
             <span className="spinner" aria-hidden />
-            {STATUS_TEXT[job.status]}
+            <span className="status-text">
+              {elapsed < 5 ? '피그마에서 보드를 가져오는 중' : 'AI가 문서를 작성하는 중'} · {elapsed}초
+              <span className="status-hint"> (보통 30초~1분 30초)</span>
+            </span>
+            <button className="link" onClick={cancel}>
+              취소
+            </button>
           </div>
         )}
         {error && (
@@ -194,15 +225,21 @@ export default function App() {
             <header className="doc-header">
               <div>
                 <h2 className="doc-title">{doc.title}</h2>
-                <a className="doc-source" href={doc.figma_url} target="_blank" rel="noreferrer">
-                  원본 피그마 보드 열기
-                </a>
+                <div className="doc-meta">
+                  <a className="doc-source" href={doc.figma_url} target="_blank" rel="noreferrer">
+                    원본 피그마 보드 열기
+                  </a>
+                  {doc.model && (
+                    <span>
+                      {doc.model}
+                      {doc.usage && ` · ${(doc.usage.elapsed_ms / 1000).toFixed(1)}초`}
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="doc-actions">
-                <span className="save-state">
-                  {saving ? '저장 중…' : dirty ? '수정됨' : '저장됨'}
-                </span>
-                <button onClick={save} disabled={!dirty || saving}>
+                <span className="save-state">{dirty ? '수정됨' : '저장됨'}</span>
+                <button onClick={save} disabled={!dirty}>
                   저장
                 </button>
                 <button className="secondary" onClick={download}>
@@ -220,7 +257,7 @@ export default function App() {
             />
           </section>
         ) : (
-          !running && (
+          !generating && (
             <div className="placeholder">
               피그마 URL을 입력하면 AI가 기획 문서를 만들어 줍니다.
               <br />

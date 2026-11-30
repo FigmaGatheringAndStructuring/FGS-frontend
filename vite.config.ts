@@ -1,12 +1,17 @@
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 
-// /api 요청은 Axum 백엔드(기본 3000번 포트)로 넘긴다.
-export default defineConfig({
-  plugins: [react()],
-  server: {
-    proxy: {
-      '/api': 'http://localhost:3000',
+// 개발 서버에서 /api 요청을 FGS-backend(Axum, 기본 127.0.0.1:8000)로 넘긴다.
+// localhost 대신 127.0.0.1을 쓴다: Node가 localhost를 IPv6(::1)로 먼저 찾는데
+// 백엔드는 기본적으로 IPv4(127.0.0.1)에서만 듣기 때문.
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), '')
+  return {
+    plugins: [react()],
+    server: {
+      proxy: {
+        '/api': env.DEV_BACKEND_URL || 'http://127.0.0.1:8000',
+      },
     },
-  },
+  }
 })
