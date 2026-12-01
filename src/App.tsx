@@ -15,8 +15,23 @@ export default function App() {
   // 생성 진행 상태
   const [startedAt, setStartedAt] = useState<number | null>(null)
   const [elapsed, setElapsed] = useState(0)
+  const [aiStarted, setAiStarted] = useState(false) // start 이벤트를 받았는지
+  const [streamText, setStreamText] = useState('') // 지금까지 받은 글자
   const abortRef = useRef<AbortController | null>(null)
+  const previewRef = useRef<HTMLPreElement | null>(null)
   const generating = startedAt !== null
+
+  // 새 글자가 오면 미리보기를 맨 아래로
+  useEffect(() => {
+    const el = previewRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [streamText])
+
+  const phase = !aiStarted
+    ? '피그마 보드를 가져와 AI에게 보내는 중'
+    : streamText === ''
+      ? 'AI가 보드를 읽는 중'
+      : 'AI가 문서를 작성하는 중'
 
   const dirty = doc !== null && draft !== baseline
 
@@ -70,9 +85,17 @@ export default function App() {
     const controller = new AbortController()
     abortRef.current = controller
     setElapsed(0)
+    setAiStarted(false)
+    setStreamText('')
     setStartedAt(Date.now())
     try {
-      const result = await generate(figmaUrl, controller.signal)
+      const result = await generate(figmaUrl, controller.signal, {
+        onStart: () => setAiStarted(true),
+        onToken: (text) => {
+          setAiStarted(true)
+          setStreamText((prev) => prev + text)
+        },
+      })
       const created = documents.create(figmaUrl, result)
       showDocument(created)
       refreshDocs()
@@ -81,6 +104,8 @@ export default function App() {
     } finally {
       abortRef.current = null
       setStartedAt(null)
+      setStreamText('')
+      setAiStarted(false)
     }
   }
 
@@ -183,13 +208,20 @@ export default function App() {
           <div className="status">
             <span className="spinner" aria-hidden />
             <span className="status-text">
-              {elapsed < 5 ? '피그마에서 보드를 가져오는 중' : 'AI가 문서를 작성하는 중'} · {elapsed}초
-              <span className="status-hint"> (보통 30초~1분 30초)</span>
+              {phase} · {elapsed}초
+              {streamText === '' && <span className="status-hint"> (보통 30초~1분 30초)</span>}
             </span>
             <button className="link" onClick={cancel}>
               취소
             </button>
           </div>
+        )}
+        {generating && streamText !== '' && (
+          <pre ref={previewRef} className="stream-preview" aria-live="polite">
+            {/* 모델이 앞에 붙이는 ```markdown 줄은 미리보기에서 숨긴다 (최종본에서는 서버가 제거) */}
+            {streamText.replace(/^\s*```(?:markdown|md)?[^\S\n]*\n?/, '')}
+            <span className="stream-cursor" aria-hidden />
+          </pre>
         )}
         {error && (
           <div className="error" role="alert">

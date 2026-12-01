@@ -19,7 +19,10 @@ npm run dev:mock   # 백엔드 없이 가짜 응답
 |---|---|---|
 | GET | `/api/ai/generate?url=<피그마 URL>` | 피그마 조회 + 렌더 + AI 생성 (동기, 수십 초). 렌더 배율은 백엔드가 자동으로 정함 |
 
-- 성공: `{ "markdown", "filtered_elements", "model", "usage": { "prompt_tokens", "output_tokens", "elapsed_ms" } }`
+- 응답은 SSE(`text/event-stream`) 스트림이다. `start` → `token`(여러 번) → `done`(최종 결과) 또는 `error`.
+  `src/sse.ts`가 조각난 바이트를 이어 붙여 이벤트로 읽고, 생성 중에는 글자를 실시간으로 미리보기에 보여 준다.
+  `done`의 결과: `{ "markdown", "filtered_elements", "model", "usage": { "prompt_tokens", "output_tokens", "elapsed_ms" } }`
+  (JSON 한 번에 오는 예전 응답도 처리한다)
 - 실패: `{ "error": "..." }`
 - 백엔드에 문서 저장 기능(DB)이 아직 없어서, 만든 문서와 수정본은 **브라우저 localStorage**에 저장한다
   (`src/api.ts`의 `documents`). 백엔드에 문서 API가 생기면 이 부분만 바꾸면 된다.
@@ -43,6 +46,7 @@ Vercel 프로젝트 Settings → Environment Variables:
 
 ## 파일
 
-- `src/api.ts` — 백엔드 호출, mock, 문서 저장(localStorage)
+- `src/api.ts` — 백엔드 호출(스트리밍), mock, 문서 저장(localStorage)
+- `src/sse.ts` — fetch 응답의 SSE 파서
 - `src/App.tsx` — URL 입력, 진행 시간·취소, 이전 문서 목록, 저장·삭제·다운로드
 - `src/DocEditor.tsx` — WYSIWYG 에디터 (MDXEditor)

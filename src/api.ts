@@ -1,15 +1,22 @@
 // FGS-backend(Axum)와 연동.
 //
 // 백엔드 API: GET /api/ai/generate?url=<피그마 URL>  (렌더 배율은 백엔드가 보드 크기에 맞춰 자동으로 정함)
-//   → 피그마 조회 + 렌더 + AI 생성을 한 번에 동기로 처리하고 결과를 돌려준다 (수십 초).
-//   응답: { markdown, filtered_elements, model, usage }
-//   오류: { error: "..." }
+//   → 피그마 조회 + 렌더 후, AI 서버의 SSE 스트림(text/event-stream)을 그대로 중계한다.
+//      event: start  data: {"model": "..."}
+//      event: token  data: {"text": "..."}        (여러 번, 생성되는 글자)
+//      event: done   data: { markdown, filtered_elements, model, usage }   ← 최종본
+//      event: error  data: {"error": "..."}
+//      : ping                                     (연결 유지용, 무시)
+//   스트림 시작 전 오류(피그마 링크 등)는 일반 JSON { error: "..." } + 4xx/5xx.
+//   예전 백엔드처럼 JSON 한 번에 오는 응답도 처리한다.
 //
 // 백엔드에 문서 저장(DB)이 아직 없으므로 만든 문서는 이 브라우저(localStorage)에 저장한다.
 //
 // 환경 변수
 //   VITE_API_BASE_URL  백엔드 주소 (예: https://api.example.com). 비우면 같은 출처의 /api (개발 중 Vite 프록시)
 //   VITE_USE_MOCK      true면 백엔드 없이 가짜 응답
+
+import { readSse } from './sse'
 
 export interface Usage {
   prompt_tokens: number
@@ -43,11 +50,53 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
 
 // ---------------- 생성 ----------------
 
-async function generateRemote(figmaUrl: string, signal?: AbortSignal): Promise<GenerateResult> {
+export interface StreamHandlers {
+  /** AI가 모델을 준비하고 생성을 시작함 */
+  onStart?: (model: string) => void
+  /** 새로 생성된 글자 조각 */
+  onToken?: (text: string) => void
+}
+
+/** SSE 본문을 읽어 done의 최종 결과를 돌려준다. */
+export async function readGenerateStream(
+  body: ReadableStream<Uint8Array>,
+  handlers: StreamHandlers = {},
+): Promise<GenerateResult> {
+  for await (const { event, data } of readSse(body)) {
+    let payload: unknown
+    try {
+      payload = JSON.parse(data)
+    } catch {
+      continue // 형식이 깨진 이벤트는 무시
+    }
+    switch (event) {
+      case 'start':
+        handlers.onStart?.((payload as { model?: string }).model ?? '')
+        break
+      case 'token':
+        handlers.onToken?.((payload as { text?: string }).text ?? '')
+        break
+      case 'done':
+        return payload as GenerateResult
+      case 'error':
+        throw new Error((payload as { error?: string }).error || 'AI 서버에서 오류가 발생했습니다.')
+    }
+  }
+  throw new Error('문서를 받는 도중 연결이 끊겼습니다. 다시 시도해 주세요.')
+}
+
+async function generateRemote(
+  figmaUrl: string,
+  signal?: AbortSignal,
+  handlers: StreamHandlers = {},
+): Promise<GenerateResult> {
   const params = new URLSearchParams({ url: figmaUrl })
   let res: Response
   try {
-    res = await fetch(`${API_BASE}/api/ai/generate?${params}`, { signal })
+    res = await fetch(`${API_BASE}/api/ai/generate?${params}`, {
+      signal,
+      headers: { Accept: 'text/event-stream, application/json' },
+    })
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e
     throw new Error('서버에 연결할 수 없습니다. 백엔드 주소와 CORS 설정을 확인하세요.')
@@ -65,6 +114,20 @@ async function generateRemote(figmaUrl: string, signal?: AbortSignal): Promise<G
       message = '생성 시간이 너무 길어 연결이 끊겼습니다. 보드를 작게 나누거나 렌더 배율을 낮춰 보세요.'
     }
     throw new Error(message || `요청 실패 (${res.status})`)
+  }
+
+  const contentType = res.headers.get('content-type') ?? ''
+  if (contentType.includes('text/event-stream') && res.body) {
+    try {
+      return await readGenerateStream(res.body, handlers)
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') throw e
+      if (e instanceof TypeError) {
+        // 스트림 도중 네트워크가 끊긴 경우 (fetch가 TypeError를 던짐)
+        throw new Error('문서를 받는 도중 연결이 끊겼습니다. 다시 시도해 주세요.')
+      }
+      throw e
+    }
   }
   return (await res.json()) as GenerateResult
 }
@@ -94,14 +157,28 @@ const SAMPLE_MARKDOWN = `# 스터디 매칭 앱 기획
 - 유료 기능 도입 여부
 `
 
-async function generateMock(_figmaUrl: string, signal?: AbortSignal): Promise<GenerateResult> {
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(resolve, 3000)
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) return reject(new DOMException('aborted', 'AbortError'))
+    const timer = setTimeout(resolve, ms)
     signal?.addEventListener('abort', () => {
       clearTimeout(timer)
       reject(new DOMException('aborted', 'AbortError'))
     })
   })
+}
+
+async function generateMock(
+  _figmaUrl: string,
+  signal?: AbortSignal,
+  handlers: StreamHandlers = {},
+): Promise<GenerateResult> {
+  await sleep(1500, signal)
+  handlers.onStart?.('mock')
+  for (const piece of SAMPLE_MARKDOWN.match(/[\s\S]{1,6}/g) ?? []) {
+    await sleep(25, signal)
+    handlers.onToken?.(piece)
+  }
   return {
     markdown: SAMPLE_MARKDOWN,
     filtered_elements: [],
